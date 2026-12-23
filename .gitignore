@@ -1,0 +1,14 @@
+# Configuration locale (peut contenir l'IP, l'utilisateur ou le mot de passe SSH)
+config.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/

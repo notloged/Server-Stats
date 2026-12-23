@@ -1,0 +1,5 @@
+# Optionnel mais recommandé pour la connexion persistante SSH
+# et l'authentification par mot de passe.
+# Sans paramiko, le widget utilise automatiquement ssh.exe (OpenSSH Windows)
+# avec vos clés SSH.
+paramiko>=3.4.0
