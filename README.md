@@ -6,7 +6,7 @@ Un widget léger, sans bordure et semi-transparent qui affiche en temps réel su
 
 - **CPU** : pourcentage d'utilisation, charge moyenne (`1m / 5m / 15m`), mini-graphique historique
 - **Mémoire** : RAM utilisée / totale (Go), pourcentage, et Swap si actif
-- **VRAM (GPU)** : mémoire vidéo utilisée / totale et pourcentage (détection automatique NVIDIA via `nvidia-smi` et AMD via sysfs, multi-GPU supporté, masqué automatiquement si aucun GPU n'est présent)
+- **GPU / VRAM** : taux d'utilisation GPU (%) et mémoire vidéo utilisée / totale avec barres dédiées (détection automatique NVIDIA via `nvidia-smi` et AMD via sysfs, multi-GPU supporté, masqué automatiquement si aucun GPU n'est présent)
 - **Disque dur** : espace utilisé / total et pourcentage sur `/` (et tout autre point de montage configuré, ex. `/mnt/data`)
 - **Réseau** : débits download (`↓`) et upload (`↑`) en temps réel, interface détectée automatiquement (ou fixée), mini-graphique double courbe
 - **Statut** : indicateur vert/orange/rouge, nom d'hôte et uptime du serveur
