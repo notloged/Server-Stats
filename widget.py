@@ -31,6 +31,7 @@ SUBTLE = "#64748b"
 
 CYAN = "#38bdf8"
 VIOLET = "#a78bfa"
+PINK = "#f472b6"
 EMERALD = "#34d399"
 ORANGE = "#fb923c"
 AMBER = "#f59e0b"
@@ -126,6 +127,7 @@ class ServerWidgetApp:
         self._cpu_hist: Deque[float] = deque(maxlen=HISTORY_LEN)
         self._rx_hist: Deque[float] = deque(maxlen=HISTORY_LEN)
         self._tx_hist: Deque[float] = deque(maxlen=HISTORY_LEN)
+        self._gpu_rows: List[Tuple[tk.Frame, tk.Label, tk.Label, ProgressBar]] = []
         self._disk_rows: List[Tuple[tk.Frame, tk.Label, tk.Label, ProgressBar]] = []
         self._menu: Optional[tk.Menu] = None
         self._settings_open = False
@@ -257,6 +259,18 @@ class ServerWidgetApp:
         self.lbl_mem_sub = tk.Label(self.mem_card, text="-- / --", bg=CARD, fg=SUBTLE, font=("Segoe UI", 7), anchor="w")
         self.lbl_mem_sub.pack(fill="x")
 
+        # --- VRAM / GPU Section (auto-shown when a GPU is detected) ---
+        self.vram_card = tk.Frame(self.metrics_frame, bg=CARD, padx=9, pady=7)
+        self._bind_drag(self.vram_card)
+        top_vram = tk.Frame(self.vram_card, bg=CARD)
+        top_vram.pack(fill="x", pady=(0, 3))
+        tk.Label(top_vram, text="VRAM", bg=CARD, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(side="left")
+        self.lbl_gpu_tag = tk.Label(top_vram, text="", bg=CARD, fg=SUBTLE, font=("Segoe UI", 7))
+        self.lbl_gpu_tag.pack(side="right")
+        self.gpu_container = tk.Frame(self.vram_card, bg=CARD)
+        self.gpu_container.pack(fill="x")
+        self._vram_visible = False
+
         # --- Disk Section ---
         self.disk_card = self._make_section()
         top_disk = tk.Frame(self.disk_card, bg=CARD)
@@ -303,6 +317,26 @@ class ServerWidgetApp:
         frame.pack(fill="x", pady=(0, 0 if last else 6))
         self._bind_drag(frame)
         return frame
+
+    def _ensure_gpu_rows(self, count: int) -> None:
+        while len(self._gpu_rows) > count:
+            row_frame, *_ = self._gpu_rows.pop()
+            row_frame.destroy()
+        while len(self._gpu_rows) < count:
+            idx = len(self._gpu_rows)
+            row_frame = tk.Frame(self.gpu_container, bg=CARD)
+            row_frame.pack(fill="x", pady=(0 if idx == 0 else 5, 0))
+
+            info = tk.Frame(row_frame, bg=CARD)
+            info.pack(fill="x")
+            lbl_name = tk.Label(info, text="GPU", bg=CARD, fg=TEXT, font=("Segoe UI", 8), anchor="w")
+            lbl_name.pack(side="left")
+            lbl_val = tk.Label(info, text="--", bg=CARD, fg=PINK, font=("Segoe UI", 8, "bold"), anchor="e")
+            lbl_val.pack(side="right")
+
+            bar = ProgressBar(row_frame, height=5)
+            bar.pack(fill="x", pady=(2, 0))
+            self._gpu_rows.append((row_frame, lbl_name, lbl_val, bar))
 
     def _ensure_disk_rows(self, count: int) -> None:
         while len(self._disk_rows) > count:
@@ -544,6 +578,37 @@ class ServerWidgetApp:
             text=f"{format_bytes(m.mem_used_bytes)} / {format_bytes(m.mem_total_bytes)}{swap_txt}"
         )
 
+        # VRAM / GPU
+        resized = False
+        if m.gpus:
+            if not self._vram_visible:
+                self.vram_card.pack(fill="x", pady=(0, 6), before=self.disk_card)
+                self._vram_visible = True
+                resized = True
+            prev_gpu_count = len(self._gpu_rows)
+            self._ensure_gpu_rows(len(m.gpus))
+            if prev_gpu_count != len(m.gpus):
+                resized = True
+            if len(m.gpus) == 1:
+                g0 = m.gpus[0]
+                util_txt = f"GPU {g0.utilization_percent:.0f}%" if g0.utilization_percent is not None else g0.vendor.upper()
+                self.lbl_gpu_tag.configure(text=util_txt)
+            else:
+                self.lbl_gpu_tag.configure(text=f"{len(m.gpus)} GPU")
+            for (_row, lbl_name, lbl_val, bar), g in zip(self._gpu_rows, m.gpus):
+                gc = threshold_color(g.vram_percent, PINK, self.config.warn_threshold, self.config.crit_threshold)
+                short_name = g.name.replace("NVIDIA GeForce ", "").replace("NVIDIA ", "")
+                lbl_name.configure(text=short_name)
+                lbl_val.configure(
+                    text=f"{g.vram_percent:.0f}%  ({format_bytes(g.vram_used_bytes)} / {format_bytes(g.vram_total_bytes)})",
+                    fg=gc,
+                )
+                bar.set_value(g.vram_percent, gc)
+        elif self._vram_visible:
+            self.vram_card.pack_forget()
+            self._vram_visible = False
+            resized = True
+
         # Disks
         prev_count = len(self._disk_rows)
         self._ensure_disk_rows(len(m.disks))
@@ -555,7 +620,7 @@ class ServerWidgetApp:
                 fg=dc,
             )
             bar.set_value(d.percent, dc)
-        if prev_count != len(m.disks):
+        if prev_count != len(m.disks) or resized:
             self._resize_to_content()
 
         # Network

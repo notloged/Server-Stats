@@ -56,6 +56,21 @@ class DiskMetric:
 
 
 @dataclass
+class GpuMetric:
+    name: str
+    vram_used_bytes: int
+    vram_total_bytes: int
+    utilization_percent: Optional[float] = None
+    vendor: str = "nvidia"
+
+    @property
+    def vram_percent(self) -> float:
+        if self.vram_total_bytes <= 0:
+            return 0.0
+        return max(0.0, min(100.0, (self.vram_used_bytes / self.vram_total_bytes) * 100.0))
+
+
+@dataclass
 class ServerMetrics:
     timestamp: float
     hostname: str = ""
@@ -68,6 +83,7 @@ class ServerMetrics:
     swap_total_bytes: int = 0
     swap_used_bytes: int = 0
 
+    gpus: List[GpuMetric] = field(default_factory=list)
     disks: List[DiskMetric] = field(default_factory=list)
 
     net_interface: str = ""
@@ -101,7 +117,20 @@ def build_remote_command(mounts: List[str]) -> str:
         "printf '===CPU===\\n'; head -n 1 /proc/stat 2>/dev/null; "
         "printf '===MEM===\\n'; cat /proc/meminfo 2>/dev/null; "
         "printf '===NET===\\n'; cat /proc/net/dev 2>/dev/null; "
-        f"printf '===DISK===\\n'; df -k -P {safe_mounts} 2>/dev/null"
+        f"printf '===DISK===\\n'; df -k -P {safe_mounts} 2>/dev/null; "
+        "printf '===GPU===\\n'; "
+        "if command -v nvidia-smi >/dev/null 2>&1; then "
+        "nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu "
+        "--format=csv,noheader,nounits 2>/dev/null | sed 's/^/NV|/'; "
+        "else "
+        "for d in /sys/class/drm/card*/device; do "
+        "if [ -r \"$d/mem_info_vram_total\" ] && [ -r \"$d/mem_info_vram_used\" ]; then "
+        "t=$(cat \"$d/mem_info_vram_total\" 2>/dev/null); "
+        "u=$(cat \"$d/mem_info_vram_used\" 2>/dev/null); "
+        "g=$(cat \"$d/gpu_busy_percent\" 2>/dev/null || echo ''); "
+        "n=$(basename \"$(dirname \"$d\")\"); "
+        "printf 'AMD|%s|%s|%s|%s\\n' \"$n\" \"$u\" \"$t\" \"$g\"; "
+        "fi; done; fi"
     )
 
 
@@ -224,6 +253,66 @@ def parse_df(text: str, requested_mounts: List[str]) -> List[DiskMetric]:
     return disks
 
 
+def parse_gpu(text: str) -> List[GpuMetric]:
+    """Parse GPU / VRAM lines emitted by NVIDIA (nvidia-smi) or AMD (sysfs)."""
+    gpus: List[GpuMetric] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("NV|"):
+            parts = [p.strip() for p in line[3:].split(",")]
+            if len(parts) < 3:
+                continue
+            try:
+                used_mib = float(parts[1])
+                total_mib = float(parts[2])
+            except ValueError:
+                continue
+            util: Optional[float] = None
+            if len(parts) >= 4 and parts[3]:
+                try:
+                    util = max(0.0, min(100.0, float(parts[3])))
+                except ValueError:
+                    util = None
+            if total_mib > 0:
+                gpus.append(
+                    GpuMetric(
+                        name=parts[0] or "NVIDIA GPU",
+                        vram_used_bytes=int(used_mib * 1024 * 1024),
+                        vram_total_bytes=int(total_mib * 1024 * 1024),
+                        utilization_percent=util,
+                        vendor="nvidia",
+                    )
+                )
+        elif line.startswith("AMD|"):
+            parts = [p.strip() for p in line[4:].split("|")]
+            if len(parts) < 3:
+                continue
+            try:
+                used_b = int(parts[1])
+                total_b = int(parts[2])
+            except ValueError:
+                continue
+            util = None
+            if len(parts) >= 4 and parts[3]:
+                try:
+                    util = max(0.0, min(100.0, float(parts[3])))
+                except ValueError:
+                    util = None
+            if total_b > 0:
+                gpus.append(
+                    GpuMetric(
+                        name=f"AMD ({parts[0]})" if parts[0] else "AMD GPU",
+                        vram_used_bytes=used_b,
+                        vram_total_bytes=total_b,
+                        utilization_percent=util,
+                        vendor="amd",
+                    )
+                )
+    return gpus
+
+
 def parse_snapshot(
     raw: str,
     prev_state: Optional[Dict[str, object]] = None,
@@ -265,6 +354,7 @@ def parse_snapshot(
             cpu_percent = max(0.0, min(100.0, (1.0 - (dt_idle / dt_total)) * 100.0))
 
     mem_total, mem_used, swap_total, swap_used = parse_meminfo(sections.get("MEM", ""))
+    gpus = parse_gpu(sections.get("GPU", ""))
     disks = parse_df(sections.get("DISK", ""), mounts)
 
     iface, rx_total, tx_total = parse_net_dev(sections.get("NET", ""), preferred_iface)
@@ -298,6 +388,7 @@ def parse_snapshot(
         mem_used_bytes=mem_used,
         swap_total_bytes=swap_total,
         swap_used_bytes=swap_used,
+        gpus=gpus,
         disks=disks,
         net_interface=iface,
         net_rx_bps=rx_bps,
@@ -550,6 +641,19 @@ class DemoCollector:
             for idx, m in enumerate(self.config.disk_mounts or ["/"])
         ]
 
+        vram_total = 24 * 1024**3
+        vram_used = int(vram_total * max(0.15, min(0.95, 0.48 + 0.14 * math.sin(elapsed * 0.25) + random.uniform(-0.03, 0.03))))
+        gpu_util = max(5.0, min(99.0, 42 + 25 * math.sin(elapsed * 0.35) + random.uniform(-8, 8)))
+        gpus = [
+            GpuMetric(
+                name="RTX 4090",
+                vram_used_bytes=vram_used,
+                vram_total_bytes=vram_total,
+                utilization_percent=gpu_util,
+                vendor="nvidia",
+            )
+        ]
+
         return ServerMetrics(
             timestamp=now,
             hostname="demo-linux",
@@ -560,6 +664,7 @@ class DemoCollector:
             mem_used_bytes=mem_used,
             swap_total_bytes=swap_total,
             swap_used_bytes=swap_used,
+            gpus=gpus,
             disks=disks,
             net_interface="eth0" if self.config.network_interface == "auto" else self.config.network_interface,
             net_rx_bps=rx_bps,

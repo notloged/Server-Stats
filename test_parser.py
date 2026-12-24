@@ -33,6 +33,9 @@ Inter-|   Receive                                                |  Transmit
 Filesystem     1024-blocks      Used Available Capacity Mounted on
 /dev/sda1        104857600  52428800  52428800      50% /
 /dev/sdb1        209715200 157286400  52428800      75% /mnt/data
+===GPU===
+NV|NVIDIA GeForce RTX 3090, 6144, 24576, 37
+AMD|card1|2147483648|8589934592|55
 """
 
 SAMPLE_2 = SAMPLE_1.replace(
@@ -53,6 +56,11 @@ def main() -> None:
     assert m1.disks[0].mount == "/" and abs(m1.disks[0].percent - 50.0) < 0.01
     assert m1.disks[1].mount == "/mnt/data" and abs(m1.disks[1].percent - 75.0) < 0.01
     assert m1.net_interface == "eth0"
+    assert len(m1.gpus) == 2
+    assert m1.gpus[0].vendor == "nvidia" and abs(m1.gpus[0].vram_percent - 25.0) < 0.01
+    assert m1.gpus[0].utilization_percent == 37.0
+    assert m1.gpus[1].vendor == "amd" and abs(m1.gpus[1].vram_percent - 25.0) < 0.01
+    assert m1.gpus[1].utilization_percent == 55.0
 
     m2, _ = parse_snapshot(SAMPLE_2, prev_state=state1, timestamp=102.0, requested_mounts=["/", "/mnt/data"])
     # delta total = (400+0+100+450+50) = 1000, delta idle = (450+50) = 500 -> 50% CPU
